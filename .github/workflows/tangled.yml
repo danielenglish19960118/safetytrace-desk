@@ -1,0 +1,37 @@
+name: Mirror to Tangled
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mirror-to-tangled
+  cancel-in-progress: false
+
+jobs:
+  mirror:
+    name: Push to Tangled
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Push to Tangled over SSH
+        env:
+          TANGLED_SSH_KEY: ${{ secrets.TANGLED_SSH_KEY }}
+        run: |
+          mkdir -p ~/.ssh
+          printf '%s\n' "$TANGLED_SSH_KEY" > ~/.ssh/tangled
+          chmod 600 ~/.ssh/tangled
+          ssh-keyscan tangled.org >> ~/.ssh/known_hosts
+          export GIT_SSH_COMMAND="ssh -i ~/.ssh/tangled -o IdentitiesOnly=yes"
+          git remote add tangled danielenglish96.bsky.social@tangled.org:danielenglish96.bsky.social/safetytrace-desk
+          git push tangled HEAD:main
+          git push tangled --tags
