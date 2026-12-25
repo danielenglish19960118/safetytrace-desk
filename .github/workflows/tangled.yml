@@ -28,10 +28,49 @@ jobs:
           TANGLED_SSH_KEY: ${{ secrets.TANGLED_SSH_KEY }}
         run: |
           mkdir -p ~/.ssh
-          printf '%s\n' "$TANGLED_SSH_KEY" > ~/.ssh/tangled
-          chmod 600 ~/.ssh/tangled
+          python3 - <<'PY'
+          import base64, os, re, textwrap
+          raw = os.environ.get("TANGLED_SSH_KEY", "")
+          s = raw.replace("\r\n", "\n").replace("\r", "\n").strip()
+          if "\\n" in s:
+              s = s.replace("\\n", "\n").strip()
+          first = s.splitlines()[0].strip() if s else ""
+          if first.startswith("-----BEGIN"):
+              kind = "pem-header"
+          elif first.startswith(("ssh-", "ecdsa-", "sk-")):
+              kind = "public-key"
+          elif s:
+              kind = "base64-body"
+          else:
+              kind = "empty"
+          print("TANGLED_SSH_KEY format: %s, chars=%d, lines=%d" % (kind, len(raw), len(raw.splitlines())))
+          if kind == "empty":
+              raise SystemExit("::error::TANGLED_SSH_KEY secret is empty.")
+          if kind == "public-key":
+              raise SystemExit("::error::TANGLED_SSH_KEY contains a public key. Store the matching private key instead.")
+          def normalize(text):
+              m = re.search(r"-----BEGIN ([A-Z ]*PRIVATE KEY)-----(.*?)-----END \1-----", text, re.S)
+              if m:
+                  body = re.sub(r"[^A-Za-z0-9+/=]", "", m.group(2))
+                  return "-----BEGIN %s-----\n%s\n-----END %s-----\n" % (m.group(1), "\n".join(textwrap.wrap(body, 70)), m.group(1))
+              body = re.sub(r"\s+", "", text)
+              return "-----BEGIN OPENSSH PRIVATE KEY-----\n%s\n-----END OPENSSH PRIVATE KEY-----\n" % "\n".join(textwrap.wrap(body, 70))
+          out = normalize(s)
+          if "-----BEGIN" not in s:
+              try:
+                  decoded = base64.b64decode(re.sub(r"\s+", "", s), validate=True).decode()
+                  if "PRIVATE KEY" in decoded:
+                      out = normalize(decoded)
+              except Exception:
+                  pass
+          path = os.path.expanduser("~/.ssh/tangled")
+          with open(path, "w") as f:
+              f.write(out)
+          os.chmod(path, 0o600)
+          PY
+          ssh-keygen -y -P "" -f ~/.ssh/tangled > ~/.ssh/tangled.pub
+          ssh-keygen -lf ~/.ssh/tangled.pub
           ssh-keyscan tangled.org >> ~/.ssh/known_hosts
-          export GIT_SSH_COMMAND="ssh -i ~/.ssh/tangled -o IdentitiesOnly=yes"
-          git remote add tangled danielenglish96.bsky.social@tangled.org:danielenglish96.bsky.social/safetytrace-desk
+          export GIT_SSH_COMMAND="ssh -i ~/.ssh/tangled -o IdentitiesOnly=yes -o BatchMode=yes"
+          git remote add tangled danielenglish96.bsky.social@tangled.org:did:plc:73jhyak3hwga5o5m3id4lqmb
           git push tangled HEAD:main
-          git push tangled --tags
